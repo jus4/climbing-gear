@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Summit Sources">
+  <rect width="64" height="64" rx="14" fill="#f4efe4"/>
+  <path d="M32 9 56 53H8Z" fill="#2f5d46"/>
+  <path d="M32 20 44 43H20Z" fill="#f4efe4"/>
+  <circle cx="45" cy="18" r="4" fill="#c7622c"/>
+</svg>

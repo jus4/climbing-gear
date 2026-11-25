@@ -1,0 +1,218 @@
+# Summit Sources
+
+A small TanStack Start catalog for climbing gear. It does not sell products: it
+indexes a daily catalog snapshot and links each product to the external shops
+that currently list it.
+
+## What is in the app
+
+| Route | Description |
+| --- | --- |
+| `/` | Front page with categories and catalog freshness |
+| `/info` | How the index works, update cadence and affiliate disclosure |
+| `/$category` | Category listing, e.g. `/shoes`, `/ropes`, `/harnesses` |
+| `/$category/$productId` | Product page with every external shop offer |
+| `POST /api/catalog/refresh` | Token-protected catalog refresh endpoint |
+
+Categories are dynamic. They come from the external catalog, so a new category
+works the next time the catalog is fetched without a rebuild.
+
+## NixOS setup
+
+The project includes `shell.nix`, pinned to the system nixpkgs channel:
+
+```bash
+nix-shell
+pnpm install
+pnpm dev
+```
+
+The shell provides Node.js 24.19, pnpm 11.27, git, curl and jq. Vite 8 and
+Nitro 3 use prebuilt native binaries; the existing nix-ld setup on this machine
+handles them.
+
+No environment variables are required for the default mock catalog.
+
+## Environment variables
+
+Copy `.env.example` to `.env` or export variables in the shell.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port |
+| `NITRO_PRESET` | `node_server` | Nitro deployment preset |
+| `CATALOG_PROVIDER` | `mock` | `mock` or `http` |
+| `CATALOG_API_URL` | — | Required when using the HTTP provider |
+| `CATALOG_API_TOKEN` | — | Sent as `Authorization: Bearer …` |
+| `CATALOG_REFRESH_TOKEN` | — | Bearer token for the refresh endpoint |
+| `CATALOG_CACHE_TTL_MS` | `86400000` | Snapshot lifetime (24 hours) |
+| `MOCK_OFFERS_DELAY_MS` | `450` | Mock-only delay for the deferred offers demo |
+
+## Scripts
+
+```bash
+pnpm dev        # development server on http://localhost:3000
+pnpm typecheck  # tsc --noEmit
+pnpm build      # production build + typecheck
+pnpm start      # node .output/server/index.mjs
+pnpm smoke      # HTTP smoke test against a running server
+```
+
+## External catalog contract
+
+The HTTP provider expects a single JSON response:
+
+```json
+{
+  "updatedAt": "2026-11-24T04:00:00.000Z",
+  "categories": [
+    { "slug": "shoes", "name": "Climbing Shoes", "description": "..." }
+  ],
+  "products": [
+    {
+      "id": "la-sportiva-tarantula",
+      "name": "La Sportiva Tarantula",
+      "brand": "La Sportiva",
+      "categorySlug": "shoes",
+      "description": "...",
+      "specs": { "Closure": "Velcro" },
+      "imageUrl": "https://cdn.example.com/tarantula.jpg",
+      "updatedAt": "2026-11-24T04:00:00.000Z",
+      "offers": [
+        {
+          "sourceName": "Crag Supply",
+          "url": "https://shop.example.com/tarantula",
+          "price": 8900,
+          "currency": "EUR",
+          "availability": "in-stock",
+          "shippingCost": 490,
+          "condition": "New",
+          "lastCheckedAt": "2026-11-24T03:55:00.000Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Notes:
+
+- `id` must be a URL-safe slug and is used as the product page segment.
+- Prices are integer minor units (cents).
+- `availability` is normalized to `in-stock`, `low-stock`, `out-of-stock` or
+  `unknown`.
+- Offers are deduplicated by URL and sorted by delivered total.
+- Products referencing an unknown category are skipped with a warning.
+- The response is validated with Zod before it reaches the application.
+
+To use the real API:
+
+```bash
+export CATALOG_PROVIDER=http
+export CATALOG_API_URL=https://catalog.example.com/v1/catalog
+export CATALOG_API_TOKEN=...
+pnpm dev
+```
+
+The mock provider uses `example.com` shop URLs and deterministic fixture data in
+`src/server/fixtures/catalog.ts`.
+
+## Daily refresh
+
+The catalog is cached in memory for 24 hours. Concurrent requests share one
+refresh, and a failed refresh falls back to the previous snapshot when one
+exists.
+
+An external cron can force a refresh through:
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer $CATALOG_REFRESH_TOKEN" \
+  "https://your-host.example.com/api/catalog/refresh"
+```
+
+Without `?force=1`, the endpoint returns `{ "refreshed": false }` while the
+snapshot is still fresh. Use `?force=1` to bypass the TTL. Missing or invalid
+tokens receive `401`; upstream failures receive `502`.
+
+## Server-only boundary
+
+- `src/server/*.server.ts` begin with `import '@tanstack/react-start/server-only'`.
+- API tokens and provider logic exist only in those modules.
+- `src/server/catalog.functions.ts` exposes typed `createServerFn` wrappers with
+  Zod-validated inputs.
+- Routes and components import the server functions, never the `.server.ts`
+  modules directly.
+- `src/start.ts` registers the CSRF middleware for server functions.
+
+## SSR and streaming
+
+All public pages explicitly use `ssr: true`. This is an SEO-driven link index,
+so server-rendered category and product content is the correct default.
+
+`__root.tsx` uses `shellComponent` to render the complete document
+(`<html>`, `<head>`, `HeadContent`, `<body>`, `Scripts`), so even a future
+route with a more restrictive SSR mode still gets a full document shell.
+
+The product loader returns the core product immediately and defers the offer
+list:
+
+```ts
+offers: defer(getOffers({ data: { productId: product.id } }))
+```
+
+`<Await>` renders a skeleton first and streams the offers table when the
+promise resolves. TanStack Start intentionally waits for all content when the
+request looks like a bot, so `curl` and Node's default user-agent may receive a
+single buffered response. Use a browser user-agent to observe chunked
+streaming.
+
+## Deployment
+
+The default Nitro preset is `node_server`:
+
+```bash
+pnpm build
+pnpm start
+```
+
+The standalone output lives in `.output/`. Nitro is pinned to
+`3.0.261103-rc` because that is the current release line used by this build;
+upgrade it deliberately and rerun the smoke test. To target another Nitro
+runtime, change only the preset:
+
+```bash
+NITRO_PRESET=bun pnpm build
+```
+
+The routes, loaders and server functions do not change. If the target does not
+support long-lived in-memory caching, add a shared cache or run a single
+instance until the cache is externalized.
+
+## Verification
+
+Start the production server, then run the smoke test:
+
+```bash
+CATALOG_REFRESH_TOKEN=dev-secret PORT=3100 pnpm start
+# in another shell:
+CATALOG_REFRESH_TOKEN=dev-secret SMOKE_BASE_URL=http://127.0.0.1:3100 pnpm smoke
+```
+
+The smoke test checks:
+
+- full-document SSR, head and hydration scripts,
+- server-rendered categories, products and disclosures,
+- search-param sanitization and filtering,
+- 404s for unknown categories and products,
+- safe external links,
+- refresh-endpoint auth,
+- multi-chunk HTML streaming with a browser user-agent,
+- absence of the server-only sentinel from client assets.
+
+## Scope
+
+This is intentionally not a shop. There is no cart, checkout, account,
+inventory or payment flow. The external shop is authoritative for price, stock,
+delivery, returns and warranty. The info page includes the affiliate and
+external-link disclosure.

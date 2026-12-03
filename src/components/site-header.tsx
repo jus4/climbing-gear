@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router'
+import type { Category } from '@/lib/catalog'
+import { categorySearchDefaults } from '@/lib/search'
 
-export function SiteHeader() {
+export function SiteHeader({ categories }: { categories: Category[] }) {
   return (
     <header className="site-header">
       <div className="container header-inner">
@@ -12,13 +14,17 @@ export function SiteHeader() {
         </Link>
 
         <nav className="site-nav" aria-label="Primary navigation">
-          <Link
-            to="/"
-            activeOptions={{ exact: true }}
-            activeProps={{ 'aria-current': 'page' }}
-          >
-            Home
-          </Link>
+          {categories.map((category) => (
+            <Link
+              key={category.slug}
+              to="/$category"
+              params={{ category: category.slug }}
+              search={categorySearchDefaults}
+              activeProps={{ 'aria-current': 'page' }}
+            >
+              {category.name}
+            </Link>
+          ))}
           <Link to="/info" activeProps={{ 'aria-current': 'page' }}>
             Info
           </Link>

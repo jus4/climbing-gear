@@ -8,14 +8,15 @@ that currently list it.
 
 | Route | Description |
 | --- | --- |
-| `/` | Front page with categories and catalog freshness |
+| `/` | Front page with a plain product grid and pagination |
 | `/info` | How the index works, update cadence and affiliate disclosure |
-| `/$category` | Category listing, e.g. `/shoes`, `/ropes`, `/harnesses` |
+| `/$category` | Category listing, e.g. `/climbing-shoes` |
 | `/$category/$productId` | Product page with every external shop offer |
 | `POST /api/catalog/refresh` | Token-protected catalog refresh endpoint |
 
-Categories are dynamic. They come from the external catalog, so a new category
-works the next time the catalog is fetched without a rebuild.
+Categories are dynamic. They come from `GET /product-categories` and are shown
+in the site header, so a new category works the next time the catalog is fetched
+without a rebuild.
 
 ## NixOS setup
 
@@ -31,22 +32,25 @@ The shell provides Node.js 24.19, pnpm 11.27, git, curl and jq. Vite 8 and
 Nitro 3 use prebuilt native binaries; the existing nix-ld setup on this machine
 handles them.
 
-No environment variables are required for the default mock catalog.
+The app talks to the notification-service API and obtains a short-lived JWT
+before every catalog request. Set `CATALOG_API_PASSWORD` to the backend
+`APP_PASSWORD`.
 
 ## Environment variables
 
-Copy `.env.example` to `.env` or export variables in the shell.
+Copy `.env.example` to `.env` or export variables in the shell. `pnpm dev` and
+`pnpm start` both load `.env` automatically.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
 | `NITRO_PRESET` | `node_server` | Nitro deployment preset |
-| `CATALOG_PROVIDER` | `mock` | `mock` or `http` |
-| `CATALOG_API_URL` | — | Required when using the HTTP provider |
-| `CATALOG_API_TOKEN` | — | Sent as `Authorization: Bearer …` |
+| `CATALOG_API_URL` | `http://localhost:8000/api/v1` | Catalog API base URL |
+| `CATALOG_API_PASSWORD` | — | App password used to obtain the JWT |
 | `CATALOG_REFRESH_TOKEN` | — | Bearer token for the refresh endpoint |
+| `CATALOG_ADMIN_PASSWORD` | — | Password for the `/admin` refresh page; empty disables it |
+| `CATALOG_ADMIN_SECRET` | — | Signs the admin session cookie (32+ random chars) |
 | `CATALOG_CACHE_TTL_MS` | `86400000` | Snapshot lifetime (24 hours) |
-| `MOCK_OFFERS_DELAY_MS` | `450` | Mock-only delay for the deferred offers demo |
 
 ## Scripts
 
@@ -58,64 +62,40 @@ pnpm start      # node .output/server/index.mjs
 pnpm smoke      # HTTP smoke test against a running server
 ```
 
-## External catalog contract
+## External catalog API
 
-The HTTP provider expects a single JSON response:
+The provider authenticates with:
 
-```json
-{
-  "updatedAt": "2026-11-24T04:00:00.000Z",
-  "categories": [
-    { "slug": "shoes", "name": "Climbing Shoes", "description": "..." }
-  ],
-  "products": [
-    {
-      "id": "la-sportiva-tarantula",
-      "name": "La Sportiva Tarantula",
-      "brand": "La Sportiva",
-      "categorySlug": "shoes",
-      "description": "...",
-      "specs": { "Closure": "Velcro" },
-      "imageUrl": "https://cdn.example.com/tarantula.jpg",
-      "updatedAt": "2026-11-24T04:00:00.000Z",
-      "offers": [
-        {
-          "sourceName": "Crag Supply",
-          "url": "https://shop.example.com/tarantula",
-          "price": 8900,
-          "currency": "EUR",
-          "availability": "in-stock",
-          "shippingCost": 490,
-          "condition": "New",
-          "lastCheckedAt": "2026-11-24T03:55:00.000Z"
-        }
-      ]
-    }
-  ]
-}
+```bash
+POST {CATALOG_API_URL}/auth/token
+{ "password": "<CATALOG_API_PASSWORD>" }
 ```
+
+The returned `access_token` is cached in memory until shortly before
+`expires_in` elapses. A `401` drops the cached token and retries the request
+once.
+
+Catalog data comes from:
+
+| Endpoint | Used for |
+| --- | --- |
+| `GET /product-categories` | Category list |
+| `GET /products?per_page=100&page=N` | Product summaries and pagination |
+| `GET /products/{id}` | Product detail, sizes, sources and timestamps |
 
 Notes:
 
-- `id` must be a URL-safe slug and is used as the product page segment.
-- Prices are integer minor units (cents).
-- `availability` is normalized to `in-stock`, `low-stock`, `out-of-stock` or
-  `unknown`.
-- Offers are deduplicated by URL and sorted by delivered total.
-- Products referencing an unknown category are skipped with a warning.
-- The response is validated with Zod before it reaches the application.
-
-To use the real API:
-
-```bash
-export CATALOG_PROVIDER=http
-export CATALOG_API_URL=https://catalog.example.com/v1/catalog
-export CATALOG_API_TOKEN=...
-pnpm dev
-```
-
-The mock provider uses `example.com` shop URLs and deterministic fixture data in
-`src/server/fixtures/catalog.ts`.
+- Product IDs are treated as opaque strings, so a future slug-based identifier
+  works without frontend changes.
+- Prices arrive as decimal strings (`"94.98"`) and are converted to integer
+  cents for the UI.
+- `availability` values such as `in_stock` are normalized to `in-stock`,
+  `low-stock`, `out-of-stock` or `unknown`.
+- Offers are deduplicated by URL and sorted by price.
+- Products without a known category are skipped with a warning.
+- Responses are validated with Zod before they reach the application.
+- Product detail (including its shop sources) is fetched lazily with a single
+  request and cached with the same TTL as the snapshot.
 
 ## Daily refresh
 
@@ -134,6 +114,22 @@ curl -X POST \
 Without `?force=1`, the endpoint returns `{ "refreshed": false }` while the
 snapshot is still fresh. Use `?force=1` to bypass the TTL. Missing or invalid
 tokens receive `401`; upstream failures receive `502`.
+
+## Protected manual refresh
+
+`/admin` provides the same forced refresh for a human without exposing the
+API token. It is not linked in the public navigation and is marked
+`noindex, nofollow`.
+
+- Set `CATALOG_ADMIN_PASSWORD` and `CATALOG_ADMIN_SECRET` to enable it.
+- The password is checked server-side with a constant-time comparison and a
+  small per-IP rate limit.
+- A signed, HttpOnly session cookie lasts eight hours.
+- The page shows the current snapshot counts and timestamps.
+- Refreshing updates the in-memory catalog snapshot used by all pages; it does
+  **not** scrape the external shops.
+
+Shop scraping is a separate operation in the notification-service backend.
 
 ## Server-only boundary
 

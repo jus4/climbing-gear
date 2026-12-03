@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CategoryRouteRouteImport } from './routes/$category/route'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as FaviconDoticoRouteImport } from './routes/favicon[.]ico'
 import { Route as InfoRouteImport } from './routes/info'
 import { Route as CategoryIndexRouteImport } from './routes/$category/index'
@@ -25,6 +26,11 @@ const IndexRoute = IndexRouteImport.update({
 const CategoryRouteRoute = CategoryRouteRouteImport.update({
   id: '/$category',
   path: '/$category',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FaviconDoticoRoute = FaviconDoticoRouteImport.update({
@@ -56,6 +62,7 @@ const ApiCatalogRefreshRoute = ApiCatalogRefreshRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$category': typeof CategoryRouteRouteWithChildren
+  '/admin': typeof AdminRoute
   '/favicon.ico': typeof FaviconDoticoRoute
   '/info': typeof InfoRoute
   '/$category/$productId': typeof CategoryProductIdRoute
@@ -64,6 +71,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRoute
   '/favicon.ico': typeof FaviconDoticoRoute
   '/info': typeof InfoRoute
   '/$category/$productId': typeof CategoryProductIdRoute
@@ -74,6 +82,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$category': typeof CategoryRouteRouteWithChildren
+  '/admin': typeof AdminRoute
   '/favicon.ico': typeof FaviconDoticoRoute
   '/info': typeof InfoRoute
   '/$category/$productId': typeof CategoryProductIdRoute
@@ -85,6 +94,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/$category'
+    | '/admin'
     | '/favicon.ico'
     | '/info'
     | '/$category/$productId'
@@ -93,6 +103,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin'
     | '/favicon.ico'
     | '/info'
     | '/$category/$productId'
@@ -102,6 +113,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/$category'
+    | '/admin'
     | '/favicon.ico'
     | '/info'
     | '/$category/$productId'
@@ -112,6 +124,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   CategoryRouteRoute: typeof CategoryRouteRouteWithChildren
+  AdminRoute: typeof AdminRoute
   FaviconDoticoRoute: typeof FaviconDoticoRoute
   InfoRoute: typeof InfoRoute
   ApiCatalogRefreshRoute: typeof ApiCatalogRefreshRoute
@@ -131,6 +144,13 @@ declare module '@tanstack/react-router' {
       path: '/$category'
       fullPath: '/$category'
       preLoaderRoute: typeof CategoryRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/favicon.ico': {
@@ -188,6 +208,7 @@ const CategoryRouteRouteWithChildren = CategoryRouteRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   CategoryRouteRoute: CategoryRouteRouteWithChildren,
+  AdminRoute: AdminRoute,
   FaviconDoticoRoute: FaviconDoticoRoute,
   InfoRoute: InfoRoute,
   ApiCatalogRefreshRoute: ApiCatalogRefreshRoute,

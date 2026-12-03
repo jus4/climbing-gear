@@ -32,7 +32,7 @@ export const Route = createFileRoute('/$category/')({
   head: ({ loaderData, params }) => {
     const name = loaderData?.category.name ?? humanizeSlug(params.category)
     const description =
-      loaderData?.category.description ??
+      loaderData?.category.description ||
       `Browse ${name.toLowerCase()} in the Summit Sources climbing gear index.`
 
     return {

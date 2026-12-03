@@ -25,4 +25,14 @@ export const categorySearchDefaults: CategorySearch = {
   page: 1,
 }
 
+export const homeSearchSchema = z.object({
+  page: z.coerce.number().int().min(1).max(999).catch(1).optional(),
+})
+
+export type HomeSearch = z.infer<typeof homeSearchSchema>
+
+export const homeSearchDefaults: HomeSearch = {
+  page: 1,
+}
+
 export const PAGE_SIZE = 12

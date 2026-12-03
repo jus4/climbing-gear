@@ -37,7 +37,9 @@ function CategoryLayout() {
       <header className="category-hero">
         <p className="eyebrow">Category</p>
         <h1>{category.name}</h1>
-        <p className="lede">{category.description}</p>
+        {category.description ? (
+          <p className="lede">{category.description}</p>
+        ) : null}
       </header>
 
       <Outlet />

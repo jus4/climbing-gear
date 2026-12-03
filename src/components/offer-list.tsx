@@ -44,7 +44,6 @@ export function OfferList({ result }: { result: OffersResult }) {
           <tr>
             <th scope="col">Shop</th>
             <th scope="col">Price</th>
-            <th scope="col">Shipping</th>
             <th scope="col">Availability</th>
             <th scope="col">Checked</th>
             <th scope="col">
@@ -53,67 +52,50 @@ export function OfferList({ result }: { result: OffersResult }) {
           </tr>
         </thead>
         <tbody>
-          {result.offers.map((offer, index) => {
-            const shipping = offer.shippingCost ?? 0
-            const total = offer.price + shipping
-
-            return (
-              <tr key={`${offer.sourceName}-${offer.url}`}>
-                <td>
-                  <span className="offer-source">{offer.sourceName}</span>
-                  {index === 0 ? (
-                    <span className="best-price-badge">Best total</span>
-                  ) : null}
-                  {offer.condition ? (
-                    <span className="offer-condition">{offer.condition}</span>
-                  ) : null}
-                </td>
-                <td>
-                  <span className="offer-price">
-                    {formatMoney(offer.price, offer.currency)}
+          {result.offers.map((offer, index) => (
+            <tr key={`${offer.sourceName}-${offer.url}`}>
+              <td>
+                <span className="offer-source">{offer.sourceName}</span>
+                {index === 0 ? (
+                  <span className="best-price-badge">Best price</span>
+                ) : null}
+                {offer.condition ? (
+                  <span className="offer-condition">{offer.condition}</span>
+                ) : null}
+              </td>
+              <td>
+                <span className="offer-price">
+                  {formatMoney(offer.price, offer.currency)}
+                </span>
+              </td>
+              <td>
+                <span
+                  className={`availability availability-${offer.availability}`}
+                >
+                  {availabilityLabels[offer.availability]}
+                </span>
+              </td>
+              <td>
+                <time dateTime={offer.lastCheckedAt}>
+                  {formatDate(offer.lastCheckedAt)}
+                </time>
+              </td>
+              <td className="offer-action">
+                <a
+                  className="button button-small"
+                  href={offer.url}
+                  target="_blank"
+                  rel="sponsored nofollow noopener noreferrer"
+                >
+                  Visit shop
+                  <span className="visually-hidden">
+                    {' '}
+                    (opens in a new tab)
                   </span>
-                  {shipping > 0 ? (
-                    <span className="offer-total">
-                      {formatMoney(total, offer.currency)} delivered
-                    </span>
-                  ) : (
-                    <span className="offer-total">Free delivery</span>
-                  )}
-                </td>
-                <td>
-                  {shipping > 0
-                    ? formatMoney(shipping, offer.currency)
-                    : 'Free'}
-                </td>
-                <td>
-                  <span
-                    className={`availability availability-${offer.availability}`}
-                  >
-                    {availabilityLabels[offer.availability]}
-                  </span>
-                </td>
-                <td>
-                  <time dateTime={offer.lastCheckedAt}>
-                    {formatDate(offer.lastCheckedAt)}
-                  </time>
-                </td>
-                <td className="offer-action">
-                  <a
-                    className="button button-small"
-                    href={offer.url}
-                    target="_blank"
-                    rel="sponsored nofollow noopener noreferrer"
-                  >
-                    Visit shop
-                    <span className="visually-hidden">
-                      {' '}
-                      (opens in a new tab)
-                    </span>
-                  </a>
-                </td>
-              </tr>
-            )
-          })}
+                </a>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>

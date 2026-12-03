@@ -1,13 +1,13 @@
 import '@tanstack/react-start/server-only'
 import { z } from 'zod'
 import type { Category, Offer, OfferAvailability } from '@/lib/catalog'
-import { mockCatalog } from './fixtures/catalog'
+import { humanizeSlug } from '@/lib/format'
 
 export const CATALOG_SERVER_SENTINEL =
   'SERVER_ONLY_CATALOG_SENTINEL_7f3c1a9e-do-not-ship-to-browser'
 
-export type ProviderProduct = {
-  /** URL-safe product identifier; also used as the product page segment. */
+export type ProviderProductSummary = {
+  /** Opaque product identifier; also used as the product page segment. */
   id: string
   name: string
   brand: string
@@ -15,85 +15,116 @@ export type ProviderProduct = {
   description: string
   specs: Record<string, string>
   imageUrl?: string
+  bestPrice: number | null
+  currency: string
+  sourceCount: number
   updatedAt: string
+}
+
+export type ProviderProductDetail = ProviderProductSummary & {
   offers: Offer[]
 }
 
 export type ProviderCatalog = {
   updatedAt: string
   categories: Category[]
-  products: ProviderProduct[]
+  products: ProviderProductSummary[]
 }
-
-export type CatalogProviderKind = 'mock' | 'http'
 
 export type CatalogProvider = {
-  kind: CatalogProviderKind
   fetchCatalog: () => Promise<ProviderCatalog>
+  fetchProduct: (id: string) => Promise<ProviderProductDetail | null>
 }
 
-const httpUrlSchema = z.string().refine((value) => {
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:'
-  } catch {
-    return false
-  }
-}, 'Expected an absolute HTTP(S) URL')
+const moneySchema = z.union([z.string(), z.number()]).nullish()
 
-const timestampSchema = z.string().min(1)
+const manufacturerSchema = z
+  .object({
+    id: z.number().int(),
+    name: z.string().trim().min(1).max(120),
+    slug: z.string().trim().min(1).max(120),
+  })
+  .nullish()
 
-const externalOfferSchema = z.object({
-  sourceName: z.string().trim().min(1).max(80),
-  url: httpUrlSchema,
-  price: z.coerce.number().int().nonnegative(),
-  currency: z.string().trim().min(3).max(3).default('EUR'),
-  availability: z.string().max(40).optional(),
-  shippingCost: z.coerce.number().int().nonnegative().optional(),
-  condition: z.string().trim().max(40).optional(),
-  lastCheckedAt: timestampSchema.optional(),
+const categoryRefSchema = z
+  .object({
+    id: z.number().int(),
+    name: z.string().trim().min(1).max(120),
+    slug: z.string().trim().min(1).max(120),
+  })
+  .nullish()
+
+const sourceItemSchema = z.object({
+  id: z.number().int(),
+  source: z.object({
+    id: z.number().int(),
+    slug: z.string().trim().min(1).max(120),
+  }),
+  url: z.string().trim().min(1),
+  price: moneySchema,
+  currency: z.string().nullish(),
+  availability: z.string().nullish(),
+  last_scraped_at: z.string().nullish(),
 })
 
-const externalProductSchema = z.object({
-  id: z
-    .string()
-    .trim()
-    .min(1)
-    .max(120)
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Product id must be a URL-safe slug'),
-  name: z.string().trim().min(1).max(160),
-  brand: z.string().trim().min(1).max(80),
-  categorySlug: z
-    .string()
-    .trim()
-    .min(1)
-    .max(80)
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Category slug must be URL-safe'),
-  description: z.string().trim().max(4000).default(''),
-  specs: z.record(z.string(), z.string()).default({}),
-  imageUrl: httpUrlSchema.optional(),
-  updatedAt: timestampSchema.optional(),
-  offers: z.array(externalOfferSchema).max(30).default([]),
+const productListItemSchema = z.object({
+  id: z.number().int(),
+  title: z.string().trim().min(1).max(255),
+  image_url: z.string().nullish(),
+  manufacturer: manufacturerSchema,
+  category: categoryRefSchema,
+  source_count: z.number().int().nonnegative().default(0),
+  lowest_price: moneySchema,
+  currency: z.string().nullish(),
+  last_scraped_at: z.string().nullish(),
 })
 
-const externalCategorySchema = z.object({
-  slug: z
-    .string()
-    .trim()
-    .min(1)
-    .max(80)
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Category slug must be URL-safe'),
+const productDetailSchema = productListItemSchema.extend({
+  sizes: z.array(z.string()).default([]),
+  sources: z.array(sourceItemSchema).default([]),
+  created_at: z.string().nullish(),
+  updated_at: z.string().nullish(),
+})
+
+const productListResponseSchema = z.object({
+  items: z.array(productListItemSchema).default([]),
+  total: z.number().int().nonnegative().default(0),
+  page: z.number().int().min(1).default(1),
+  per_page: z.number().int().min(1).default(24),
+  pages: z.number().int().nonnegative().default(0),
+})
+
+const categoryItemSchema = z.object({
+  id: z.number().int(),
   name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(1000).default(''),
+  slug: z.string().trim().min(1).max(120),
+  product_count: z.number().int().nonnegative().default(0),
 })
 
-const externalCatalogSchema = z.object({
-  updatedAt: timestampSchema,
-  categories: z.array(externalCategorySchema).min(1).max(100),
-  products: z.array(externalProductSchema).max(5000),
+const categoriesResponseSchema = z.object({
+  items: z.array(categoryItemSchema).default([]),
 })
 
-function toIsoDate(value: string | undefined, fallback: string): string {
+const tokenResponseSchema = z.object({
+  access_token: z.string().min(1),
+  token_type: z.string().optional(),
+  expires_in: z.coerce.number().int().positive().default(3600),
+})
+
+const TOKEN_SAFETY_MARGIN_MS = 60_000
+const REQUEST_TIMEOUT_MS = 15_000
+const PRODUCTS_PER_PAGE = 100
+
+function toCents(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined || value === '') return null
+
+  const amount = typeof value === 'number' ? value : Number.parseFloat(value)
+  if (!Number.isFinite(amount)) return null
+
+  return Math.round(amount * 100)
+}
+
+function toIsoDate(value: string | null | undefined, fallback: string): string {
   if (!value) return fallback
 
   const date = new Date(value)
@@ -134,161 +165,276 @@ function normalizeAvailability(value: string | undefined): OfferAvailability {
   return 'unknown'
 }
 
-function normalizeCatalog(
-  raw: z.infer<typeof externalCatalogSchema>,
-): ProviderCatalog {
-  const catalogUpdatedAt = toIsoDate(raw.updatedAt, new Date().toISOString())
-  const categories: Category[] = []
-  const categorySlugs = new Set<string>()
-
-  for (const category of raw.categories) {
-    if (categorySlugs.has(category.slug)) {
-      console.warn(`[catalog] skipping duplicate category "${category.slug}"`)
-      continue
-    }
-
-    categorySlugs.add(category.slug)
-    categories.push({
-      slug: category.slug,
-      name: category.name,
-      description: category.description,
-    })
-  }
-
-  const products: ProviderProduct[] = []
-  const seenProducts = new Set<string>()
-
-  for (const product of raw.products) {
-    if (!categorySlugs.has(product.categorySlug)) {
-      console.warn(
-        `[catalog] skipping product "${product.id}" with unknown category "${product.categorySlug}"`,
-      )
-      continue
-    }
-
-    if (seenProducts.has(product.id)) {
-      console.warn(`[catalog] skipping duplicate product "${product.id}"`)
-      continue
-    }
-
-    seenProducts.add(product.id)
-
-    const offers: Offer[] = []
-    const seenUrls = new Set<string>()
-
-    for (const offer of product.offers) {
-      if (seenUrls.has(offer.url)) continue
-      seenUrls.add(offer.url)
-
-      offers.push({
-        sourceName: offer.sourceName,
-        url: offer.url,
-        price: offer.price,
-        currency: offer.currency.toUpperCase(),
-        availability: normalizeAvailability(offer.availability),
-        shippingCost: offer.shippingCost,
-        condition: offer.condition,
-        lastCheckedAt: toIsoDate(
-          offer.lastCheckedAt,
-          product.updatedAt
-            ? toIsoDate(product.updatedAt, catalogUpdatedAt)
-            : catalogUpdatedAt,
-        ),
-      })
-    }
-
-    offers.sort(
-      (left, right) =>
-        left.price + (left.shippingCost ?? 0) -
-        (right.price + (right.shippingCost ?? 0)),
-    )
-
-    products.push({
-      id: product.id,
-      name: product.name,
-      brand: product.brand,
-      categorySlug: product.categorySlug,
-      description: product.description,
-      specs: product.specs,
-      imageUrl: product.imageUrl,
-      updatedAt: toIsoDate(product.updatedAt, catalogUpdatedAt),
-      offers,
-    })
-  }
-
-  return {
-    updatedAt: catalogUpdatedAt,
-    categories,
-    products,
-  }
-}
-
-function parseCatalog(payload: unknown): ProviderCatalog {
-  const parsed = externalCatalogSchema.safeParse(payload)
+function parsePayload<T>(schema: z.ZodType<T>, payload: unknown, label: string): T {
+  const parsed = schema.safeParse(payload)
 
   if (!parsed.success) {
     const issues = parsed.error.issues
       .slice(0, 5)
       .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
       .join('; ')
-    throw new Error(`Catalog API response failed validation: ${issues}`)
+    throw new Error(`${label} failed validation: ${issues}`)
   }
 
-  return normalizeCatalog(parsed.data)
+  return parsed.data
 }
 
-class MockCatalogProvider implements CatalogProvider {
-  readonly kind = 'mock' as const
-  private fetchCount = 0
-
-  async fetchCatalog(): Promise<ProviderCatalog> {
-    this.fetchCount += 1
-    console.info(`[catalog] mock fetch #${this.fetchCount}`)
-
-    // Keep a small delay so local development exercises pending and
-    // streaming states instead of resolving everything synchronously.
-    await new Promise((resolve) => setTimeout(resolve, 180))
-
-    return parseCatalog(mockCatalog)
-  }
-
-  getFetchCount(): number {
-    return this.fetchCount
+function summarize(
+  item: z.infer<typeof productListItemSchema>,
+  fallbackUpdatedAt: string,
+  sizes: string[] = [],
+): ProviderProductSummary {
+  return {
+    id: String(item.id),
+    name: item.title,
+    brand: item.manufacturer?.name ?? 'Unknown',
+    categorySlug: item.category?.slug ?? '',
+    description: '',
+    specs:
+      sizes.length > 0 ? { 'Available sizes': sizes.join(', ') } : {},
+    imageUrl: item.image_url || undefined,
+    bestPrice: toCents(item.lowest_price),
+    currency: (item.currency ?? 'EUR').toUpperCase(),
+    sourceCount: item.source_count,
+    updatedAt: toIsoDate(item.last_scraped_at, fallbackUpdatedAt),
   }
 }
 
-class HttpCatalogProvider implements CatalogProvider {
-  readonly kind = 'http' as const
-  private readonly url: string
-  private readonly token?: string
+function toOffers(
+  items: z.infer<typeof sourceItemSchema>[],
+  now: string,
+): Offer[] {
+  const offers: Offer[] = []
+  const seenUrls = new Set<string>()
 
-  constructor(url: string, token?: string) {
-    this.url = url
-    this.token = token
-  }
+  for (const item of items) {
+    const price = toCents(item.price)
 
-  async fetchCatalog(): Promise<ProviderCatalog> {
-    const headers = new Headers({
-      accept: 'application/json',
-      'user-agent': 'climbing-products-catalog/1.0',
-    })
-
-    if (this.token) {
-      headers.set('authorization', `Bearer ${this.token}`)
+    if (price === null) {
+      console.warn(
+        `[catalog] skipping source "${item.source.slug}" without a price`,
+      )
+      continue
     }
 
-    const response = await fetch(this.url, {
-      headers,
-      signal: AbortSignal.timeout(10_000),
+    if (seenUrls.has(item.url)) continue
+    seenUrls.add(item.url)
+
+    offers.push({
+      sourceName: humanizeSlug(item.source.slug),
+      url: item.url,
+      price,
+      currency: (item.currency ?? 'EUR').toUpperCase(),
+      availability: normalizeAvailability(item.availability ?? undefined),
+      lastCheckedAt: toIsoDate(item.last_scraped_at, now),
+    })
+  }
+
+  offers.sort((left, right) => left.price - right.price)
+  return offers
+}
+
+class ApiCatalogProvider implements CatalogProvider {
+  readonly kind = 'api' as const
+  private readonly baseUrl: string
+  private readonly password: string
+  private token: { value: string; expiresAt: number } | undefined
+  private tokenRequest: Promise<string> | undefined
+
+  constructor(baseUrl: string, password: string) {
+    this.baseUrl = baseUrl
+    this.password = password
+  }
+
+  async fetchCatalog(): Promise<ProviderCatalog> {
+    const categoriesPayload = await this.getJson('/product-categories')
+    const categoriesParsed = parsePayload(
+      categoriesResponseSchema,
+      categoriesPayload,
+      'Catalog categories response',
+    )
+
+    const categories: Category[] = categoriesParsed.items.map((category) => ({
+      slug: category.slug,
+      name: category.name,
+      description: '',
+    }))
+
+    const firstPage = await this.getProductsPage(1)
+    const pages = [firstPage]
+
+    for (let page = 2; page <= firstPage.pages; page += 1) {
+      pages.push(await this.getProductsPage(page))
+    }
+
+    const now = new Date().toISOString()
+    const products: ProviderProductSummary[] = []
+    const seenProducts = new Set<string>()
+    const categorySlugs = new Set(categories.map((category) => category.slug))
+    let newest: string | undefined
+
+    for (const page of pages) {
+      for (const item of page.items) {
+        const categorySlug = item.category?.slug
+
+        if (!categorySlug || !categorySlugs.has(categorySlug)) {
+          console.warn(
+            `[catalog] skipping product "${item.title}" without a known category`,
+          )
+          continue
+        }
+
+        const id = String(item.id)
+        if (seenProducts.has(id)) continue
+        seenProducts.add(id)
+
+        const summary = summarize(item, now)
+        if (
+          !newest ||
+          Date.parse(summary.updatedAt) > Date.parse(newest)
+        ) {
+          newest = summary.updatedAt
+        }
+
+        products.push(summary)
+      }
+    }
+
+    return {
+      updatedAt: newest ?? now,
+      categories,
+      products,
+    }
+  }
+
+  async fetchProduct(id: string): Promise<ProviderProductDetail | null> {
+    const response = await this.request(`/products/${encodeURIComponent(id)}`)
+
+    if (response.status === 404) return null
+
+    if (!response.ok) {
+      throw new Error(
+        `Catalog API product request failed with ${response.status} ${response.statusText}`,
+      )
+    }
+
+    const detail = parsePayload(
+      productDetailSchema,
+      await response.json(),
+      'Catalog product response',
+    )
+
+    const now = new Date().toISOString()
+
+    return {
+      ...summarize(detail, now, detail.sizes),
+      offers: toOffers(detail.sources, now),
+    }
+  }
+
+  private async getProductsPage(
+    page: number,
+  ): Promise<z.infer<typeof productListResponseSchema>> {
+    const payload = await this.getJson(
+      `/products?per_page=${PRODUCTS_PER_PAGE}&page=${page}`,
+    )
+
+    return parsePayload(
+      productListResponseSchema,
+      payload,
+      'Catalog products response',
+    )
+  }
+
+  private async getJson(path: string): Promise<unknown> {
+    const response = await this.request(path)
+
+    if (!response.ok) {
+      throw new Error(
+        `Catalog API request to ${path} failed with ${response.status} ${response.statusText}`,
+      )
+    }
+
+    return response.json()
+  }
+
+  private async request(path: string): Promise<Response> {
+    let response = await this.send(path, false)
+
+    if (response.status === 401) {
+      this.token = undefined
+      response = await this.send(path, true)
+    }
+
+    return response
+  }
+
+  private async send(path: string, forceNewToken: boolean): Promise<Response> {
+    const token = await this.getToken(forceNewToken)
+
+    return fetch(`${this.baseUrl}${path}`, {
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${token}`,
+        'user-agent': 'climbing-products-catalog/1.0',
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+  }
+
+  private async getToken(forceNewToken = false): Promise<string> {
+    if (
+      !forceNewToken &&
+      this.token &&
+      Date.now() < this.token.expiresAt
+    ) {
+      return this.token.value
+    }
+
+    if (!this.tokenRequest) {
+      this.tokenRequest = this.login().finally(() => {
+        this.tokenRequest = undefined
+      })
+    }
+
+    return this.tokenRequest
+  }
+
+  private async login(): Promise<string> {
+    const response = await fetch(`${this.baseUrl}/auth/token`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'user-agent': 'climbing-products-catalog/1.0',
+      },
+      body: JSON.stringify({ password: this.password }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
 
     if (!response.ok) {
       throw new Error(
-        `Catalog API request failed with ${response.status} ${response.statusText}`,
+        `Catalog API login failed with ${response.status} ${response.statusText}`,
       )
     }
 
-    return parseCatalog(await response.json())
+    const payload = parsePayload(
+      tokenResponseSchema,
+      await response.json(),
+      'Catalog auth response',
+    )
+
+    const ttlMs = Math.max(
+      0,
+      payload.expires_in * 1000 - TOKEN_SAFETY_MARGIN_MS,
+    )
+
+    this.token = {
+      value: payload.access_token,
+      expiresAt: Date.now() + ttlMs,
+    }
+
+    return payload.access_token
   }
 }
 
@@ -297,32 +443,28 @@ let provider: CatalogProvider | undefined
 export function getCatalogProvider(): CatalogProvider {
   if (provider) return provider
 
-  const mode =
-    process.env.CATALOG_PROVIDER ??
-    (process.env.CATALOG_API_URL ? 'http' : 'mock')
+  const baseUrl = (
+    process.env.CATALOG_API_URL ?? 'http://localhost:8000/api/v1'
+  ).replace(/\/+$/, '')
 
-  if (mode === 'mock') {
-    provider = new MockCatalogProvider()
-    return provider
-  }
-
-  if (mode !== 'http') {
+  try {
+    const url = new URL(baseUrl)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new Error('unsupported protocol')
+    }
+  } catch {
     throw new Error(
-      `Unsupported CATALOG_PROVIDER "${mode}". Expected "mock" or "http".`,
+      `CATALOG_API_URL must be an absolute HTTP(S) URL, received "${baseUrl}"`,
     )
   }
 
-  const url = process.env.CATALOG_API_URL
-  if (!url) {
-    throw new Error('CATALOG_API_URL is required when CATALOG_PROVIDER=http')
+  const password = process.env.CATALOG_API_PASSWORD
+  if (!password) {
+    throw new Error(
+      'CATALOG_API_PASSWORD is required to authenticate against the catalog API',
+    )
   }
 
-  provider = new HttpCatalogProvider(url, process.env.CATALOG_API_TOKEN)
+  provider = new ApiCatalogProvider(baseUrl, password)
   return provider
-}
-
-export function getMockFetchCount(): number | undefined {
-  return provider instanceof MockCatalogProvider
-    ? provider.getFetchCount()
-    : undefined
 }

@@ -16,7 +16,6 @@ export type Offer = {
   price: number
   currency: string
   availability: OfferAvailability
-  shippingCost?: number
   condition?: string
   lastCheckedAt: string
 }
@@ -47,8 +46,13 @@ export type CatalogMeta = {
   categoryCount: number
 }
 
-export type HomeData = CatalogMeta & {
-  categories: Category[]
+export type HomeData = {
+  products: ProductSummary[]
+  total: number
+  page: number
+  pageCount: number
+  updatedAt: string
+  fetchedAt: string
 }
 
 export type CategoryPageData = {

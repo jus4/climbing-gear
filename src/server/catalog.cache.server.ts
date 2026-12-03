@@ -4,7 +4,6 @@ import type {
   Category,
   CategoryPageData,
   HomeData,
-  Offer,
   OffersResult,
   Product,
   ProductSummary,
@@ -12,9 +11,9 @@ import type {
 import { PAGE_SIZE, type CategorySearch } from '@/lib/search'
 import {
   getCatalogProvider,
-  getMockFetchCount,
+  type ProviderProductDetail,
+  type ProviderProductSummary,
   type ProviderCatalog,
-  type ProviderProduct,
 } from './catalog.provider.server'
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
@@ -23,17 +22,23 @@ type Snapshot = {
   fetchedAt: string
   updatedAt: string
   categories: Category[]
-  products: ProviderProduct[]
-  summaries: ProductSummary[]
+  products: ProviderProductSummary[]
+}
+
+type CacheEntry<T> = {
+  expiresAt: number
+  value: T
 }
 
 export type RefreshResult = CatalogMeta & {
   refreshed: boolean
-  mockFetches?: number
 }
 
 let snapshot: Snapshot | undefined
 let pending: Promise<Snapshot> | undefined
+
+const productCache = new Map<string, CacheEntry<ProviderProductDetail>>()
+const productPending = new Map<string, Promise<ProviderProductDetail>>()
 
 function getTtlMs(): number {
   const configured = Number(process.env.CATALOG_CACHE_TTL_MS)
@@ -42,48 +47,12 @@ function getTtlMs(): number {
     : DEFAULT_TTL_MS
 }
 
-function offerTotal(offer: Offer): number {
-  return offer.price + (offer.shippingCost ?? 0)
-}
-
-function bestOffer(product: ProviderProduct): Offer | undefined {
-  return product.offers.reduce<Offer | undefined>((best, offer) => {
-    if (!best) return offer
-    return offerTotal(offer) < offerTotal(best) ? offer : best
-  }, undefined)
-}
-
-function summarize(product: ProviderProduct): ProductSummary {
-  const best = bestOffer(product)
-
-  return {
-    id: product.id,
-    name: product.name,
-    brand: product.brand,
-    categorySlug: product.categorySlug,
-    imageUrl: product.imageUrl,
-    bestPrice: best?.price ?? null,
-    currency: best?.currency ?? 'EUR',
-    sourceCount: new Set(product.offers.map((offer) => offer.sourceName)).size,
-    updatedAt: product.updatedAt,
-  }
-}
-
-function toProduct(product: ProviderProduct): Product {
-  return {
-    ...summarize(product),
-    description: product.description,
-    specs: product.specs,
-  }
-}
-
 function buildSnapshot(catalog: ProviderCatalog): Snapshot {
   return {
     fetchedAt: new Date().toISOString(),
     updatedAt: catalog.updatedAt,
     categories: catalog.categories,
     products: catalog.products,
-    summaries: catalog.products.map(summarize),
   }
 }
 
@@ -92,12 +61,18 @@ function isFresh(candidate: Snapshot): boolean {
   return Number.isFinite(fetchedAt) && Date.now() - fetchedAt < getTtlMs()
 }
 
+function clearDerivedCaches(): void {
+  productCache.clear()
+}
+
 async function fetchAndStore(): Promise<Snapshot> {
   const provider = getCatalogProvider()
   const catalog = await provider.fetchCatalog()
   const next = buildSnapshot(catalog)
 
   snapshot = next
+  clearDerivedCaches()
+
   console.info(
     `[catalog] loaded ${next.products.length} products in ${next.categories.length} categories (updated ${next.updatedAt})`,
   )
@@ -127,31 +102,73 @@ export async function getSnapshot(): Promise<Snapshot> {
   }
 }
 
+async function loadProduct(id: string): Promise<ProviderProductDetail> {
+  const cached = productCache.get(id)
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value
+  }
+
+  const existing = productPending.get(id)
+  if (existing) return existing
+
+  const request = getCatalogProvider()
+    .fetchProduct(id)
+    .then((detail) => {
+      if (!detail) {
+        throw new Error(`Product ${id} was not found in the catalog API`)
+      }
+
+      productCache.set(id, {
+        value: detail,
+        expiresAt: Date.now() + getTtlMs(),
+      })
+
+      return detail
+    })
+    .finally(() => {
+      productPending.delete(id)
+    })
+
+  productPending.set(id, request)
+  return request
+}
+
 function metaFromSnapshot(candidate: Snapshot): CatalogMeta {
   return {
     updatedAt: candidate.updatedAt,
     fetchedAt: candidate.fetchedAt,
     productCount: candidate.products.length,
-    sourceCount: new Set(
-      candidate.products.flatMap((product) =>
-        product.offers.map((offer) => offer.sourceName),
-      ),
-    ).size,
+    sourceCount: candidate.products.reduce(
+      (total, product) => total + product.sourceCount,
+      0,
+    ),
     categoryCount: candidate.categories.length,
   }
 }
 
-export async function getHomeData(): Promise<HomeData> {
+export async function getHomeData(page: number): Promise<HomeData> {
   const current = await getSnapshot()
+  const total = current.products.length
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const safePage = Math.min(Math.max(1, page), pageCount)
+  const offset = (safePage - 1) * PAGE_SIZE
 
   return {
-    ...metaFromSnapshot(current),
-    categories: current.categories,
+    products: current.products.slice(offset, offset + PAGE_SIZE),
+    total,
+    page: safePage,
+    pageCount,
+    updatedAt: current.updatedAt,
+    fetchedAt: current.fetchedAt,
   }
 }
 
 export async function getCatalogMeta(): Promise<CatalogMeta> {
   return metaFromSnapshot(await getSnapshot())
+}
+
+export async function getCategories(): Promise<Category[]> {
+  return (await getSnapshot()).categories
 }
 
 export async function getCategory(slug: string): Promise<Category | null> {
@@ -163,11 +180,10 @@ export async function getCategory(slug: string): Promise<Category | null> {
   )
 }
 
-function matchesQuery(product: ProviderProduct, query: string): boolean {
+function matchesQuery(product: ProviderProductSummary, query: string): boolean {
   if (!query) return true
 
-  const haystack =
-    `${product.name} ${product.brand} ${product.description}`.toLowerCase()
+  const haystack = `${product.name} ${product.brand}`.toLowerCase()
   return haystack.includes(query)
 }
 
@@ -239,7 +255,7 @@ export async function getCategoryPage(input: {
     ),
   ).sort((left, right) => left.localeCompare(right))
 
-  const sorted = sortProducts(filtered.map(summarize), input.sort)
+  const sorted = sortProducts(filtered, input.sort)
   const total = sorted.length
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const offset = (input.page - 1) * PAGE_SIZE
@@ -265,16 +281,22 @@ export async function getProduct(input: {
   fetchedAt: string
 } | null> {
   const current = await getSnapshot()
-  const product = current.products.find(
+  const summary = current.products.find(
     (candidate) =>
       candidate.id === input.productId &&
       candidate.categorySlug === input.category.toLowerCase(),
   )
 
-  if (!product) return null
+  if (!summary) return null
+
+  const detail = await loadProduct(summary.id)
+
+  if (detail.categorySlug !== summary.categorySlug) return null
+
+  const { offers: _offers, ...product } = detail
 
   return {
-    product: toProduct(product),
+    product,
     updatedAt: current.updatedAt,
     fetchedAt: current.fetchedAt,
   }
@@ -293,15 +315,8 @@ export async function getOffersForProduct(
       return { status: 'error', message: 'Product not found.' }
     }
 
-    if (getCatalogProvider().kind === 'mock') {
-      const configuredDelay = Number(process.env.MOCK_OFFERS_DELAY_MS)
-      const delay = Number.isFinite(configuredDelay)
-        ? Math.max(0, configuredDelay)
-        : 450
-      await new Promise((resolve) => setTimeout(resolve, delay))
-    }
-
-    return { status: 'ok', offers: product.offers }
+    const detail = await loadProduct(product.id)
+    return { status: 'ok', offers: detail.offers }
   } catch (error) {
     console.error('[catalog] could not load offers', error)
     return {
@@ -322,7 +337,6 @@ export async function refreshCatalog(options: {
     return {
       ...metaFromSnapshot(snapshot),
       refreshed: false,
-      mockFetches: getMockFetchCount(),
     }
   }
 
@@ -331,6 +345,5 @@ export async function refreshCatalog(options: {
   return {
     ...metaFromSnapshot(next),
     refreshed: true,
-    mockFetches: getMockFetchCount(),
   }
 }

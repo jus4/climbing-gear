@@ -10,9 +10,11 @@ import {
 import { SiteHeader } from '@/components/site-header'
 import { SiteFooter } from '@/components/site-footer'
 import { errorMessage } from '@/lib/format'
+import { getCategories } from '@/server/catalog.functions'
 import appCss from '../styles.css?url'
 
 export const Route = createRootRoute({
+  loader: async () => ({ categories: await getCategories() }),
   head: () => ({
     meta: [
       { charSet: 'utf-8' },
@@ -53,12 +55,14 @@ function RootShell({ children }: Readonly<{ children: ReactNode }>) {
 }
 
 function RootLayout() {
+  const { categories } = Route.useLoaderData()
+
   return (
     <div className="site">
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <SiteHeader />
+      <SiteHeader categories={categories} />
       <main id="main" className="container main">
         <Outlet />
       </main>

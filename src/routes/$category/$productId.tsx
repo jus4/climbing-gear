@@ -107,7 +107,9 @@ function ProductPage() {
         <div className="product-hero-copy">
           <p className="eyebrow">{product.brand}</p>
           <h1>{product.name}</h1>
-          <p className="lede">{product.description}</p>
+          {product.description ? (
+            <p className="lede">{product.description}</p>
+          ) : null}
 
           <div className="product-price-panel">
             <div>
@@ -161,7 +163,7 @@ function ProductPage() {
             <h2 id="offers-title">Where to buy</h2>
           </div>
           <p className="section-note">
-            Lowest delivered total first. Links open in a new tab.
+            Lowest price first. Links open in a new tab.
           </p>
         </div>
 
@@ -175,7 +177,7 @@ function ProductPage() {
         <p>
           Summit Sources only indexes external shop listings. The shop handles
           payment, delivery, returns and warranty. Prices were last checked at{' '}
-          {formatDate(updatedAt)}.
+          {formatDate(product.updatedAt)}.
         </p>
       </aside>
     </article>

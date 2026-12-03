@@ -91,11 +91,6 @@ function InfoPage() {
           presence of an affiliate link does not change the order of the shop
           list; offers are shown cheapest first.
         </p>
-        <p>
-          This is a demo project, and the mock catalog uses example shop URLs.
-          Replace the provider configuration with a real catalog API before
-          publishing.
-        </p>
       </section>
 
       <section aria-labelledby="corrections-title">

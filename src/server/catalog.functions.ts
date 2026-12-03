@@ -4,6 +4,7 @@ import { notFound } from '@tanstack/react-router'
 import { z } from 'zod'
 import {
   getCatalogMeta as readCatalogMeta,
+  getCategories as readCategories,
   getCategory as readCategory,
   getCategoryPage as readCategoryPage,
   getHomeData,
@@ -38,6 +39,10 @@ const offersInputSchema = z.object({
   productId: productIdSchema,
 })
 
+const homeInputSchema = z.object({
+  page: z.number().int().min(1).max(999).default(1),
+})
+
 function setCatalogPageCacheHeaders(): void {
   setResponseHeaders(
     new Headers({
@@ -47,10 +52,12 @@ function setCatalogPageCacheHeaders(): void {
   )
 }
 
-export const getHome = createServerFn({ method: 'GET' }).handler(async () => {
-  setCatalogPageCacheHeaders()
-  return getHomeData()
-})
+export const getHome = createServerFn({ method: 'GET' })
+  .validator(homeInputSchema)
+  .handler(async ({ data }) => {
+    setCatalogPageCacheHeaders()
+    return getHomeData(data.page)
+  })
 
 export const getCatalogMeta = createServerFn({ method: 'GET' }).handler(
   async () => {
@@ -61,6 +68,20 @@ export const getCatalogMeta = createServerFn({ method: 'GET' }).handler(
       // upstream API is temporarily unavailable.
       console.error('[catalog] metadata unavailable', error)
       return null
+    }
+  },
+)
+
+export const getCategories = createServerFn({ method: 'GET' }).handler(
+  async () => {
+    try {
+      return await readCategories()
+    } catch (error) {
+      // The header should not take the whole site down when the catalog is
+      // unavailable. Pages that need catalog data will still show their own
+      // error state.
+      console.error('[catalog] header categories unavailable', error)
+      return []
     }
   },
 )

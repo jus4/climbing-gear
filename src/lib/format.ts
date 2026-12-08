@@ -17,6 +17,22 @@ export function formatMoney(
   }
 }
 
+export function formatMoneyRange(
+  min: number | null,
+  max: number | null,
+  currency = 'EUR',
+): string {
+  if (min === null) {
+    return formatMoney(null, currency)
+  }
+
+  if (max === null || max === min) {
+    return formatMoney(min, currency)
+  }
+
+  return `${formatMoney(min, currency)} – ${formatMoney(max, currency)}`
+}
+
 export function formatDate(value: string): string {
   const date = new Date(value)
 

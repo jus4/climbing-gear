@@ -1,8 +1,12 @@
 import { Link } from '@tanstack/react-router'
 import type { ProductSummary } from '@/lib/catalog'
-import { formatMoney, productInitials } from '@/lib/format'
+import { formatMoneyRange, productInitials } from '@/lib/format'
 
 export function ProductCard({ product }: { product: ProductSummary }) {
+  const hasPriceRange =
+    product.priceMin !== null &&
+    product.priceMax !== null &&
+    product.priceMax !== product.priceMin
   const productLink = (
     <Link
       to="/$category/$productId"
@@ -37,12 +41,16 @@ export function ProductCard({ product }: { product: ProductSummary }) {
 
         <div className="product-meta">
           <span className="product-price">
-            {product.bestPrice === null ? (
+            {product.priceMin === null ? (
               'No current offers'
             ) : (
               <>
-                <span className="muted">from </span>
-                {formatMoney(product.bestPrice, product.currency)}
+                {hasPriceRange ? <span className="muted">from </span> : null}
+                {formatMoneyRange(
+                  product.priceMin,
+                  product.priceMax,
+                  product.currency,
+                )}
               </>
             )}
           </span>

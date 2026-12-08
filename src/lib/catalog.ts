@@ -13,9 +13,11 @@ export type OfferAvailability =
 export type Offer = {
   sourceName: string
   url: string
-  price: number
+  priceMin: number
+  priceMax: number
   currency: string
   availability: OfferAvailability
+  sizes: string[]
   condition?: string
   lastCheckedAt: string
 }
@@ -27,7 +29,8 @@ export type ProductSummary = {
   brand: string
   categorySlug: string
   imageUrl?: string
-  bestPrice: number | null
+  priceMin: number | null
+  priceMax: number | null
   currency: string
   sourceCount: number
   updatedAt: string

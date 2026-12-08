@@ -1,5 +1,5 @@
 import type { Offer, OffersResult } from '@/lib/catalog'
-import { formatDate, formatMoney } from '@/lib/format'
+import { formatDate, formatMoneyRange } from '@/lib/format'
 
 const availabilityLabels: Record<Offer['availability'], string> = {
   'in-stock': 'In stock',
@@ -34,6 +34,10 @@ export function OfferList({ result }: { result: OffersResult }) {
     )
   }
 
+  const bestOffer = result.offers.find(
+    (offer) => offer.availability !== 'out-of-stock',
+  )
+
   return (
     <div className="offer-table-wrap">
       <table className="offer-table">
@@ -52,20 +56,30 @@ export function OfferList({ result }: { result: OffersResult }) {
           </tr>
         </thead>
         <tbody>
-          {result.offers.map((offer, index) => (
+          {result.offers.map((offer) => (
             <tr key={`${offer.sourceName}-${offer.url}`}>
               <td>
                 <span className="offer-source">{offer.sourceName}</span>
-                {index === 0 ? (
+                {offer === bestOffer ? (
                   <span className="best-price-badge">Best price</span>
                 ) : null}
                 {offer.condition ? (
                   <span className="offer-condition">{offer.condition}</span>
                 ) : null}
+                {offer.sizes.length > 0 && offer.availability !== 'out-of-stock' ? (
+                  <span className="offer-sizes">
+                    <span className="offer-sizes-label">Sizes</span>
+                    {offer.sizes.join(', ')}
+                  </span>
+                ) : null}
               </td>
               <td>
                 <span className="offer-price">
-                  {formatMoney(offer.price, offer.currency)}
+                  {formatMoneyRange(
+                    offer.priceMin,
+                    offer.priceMax,
+                    offer.currency,
+                  )}
                 </span>
               </td>
               <td>

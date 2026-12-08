@@ -14,7 +14,7 @@ import { getOffers, getProduct } from '@/server/catalog.functions'
 import {
   errorMessage,
   formatDate,
-  formatMoney,
+  formatMoneyRange,
   productInitials,
 } from '@/lib/format'
 import { categorySearchDefaults } from '@/lib/search'
@@ -70,6 +70,15 @@ function ProductPage() {
   const { product, offers, updatedAt, fetchedAt } = Route.useLoaderData()
   const { category } = Route.useRouteContext()
   const specEntries = Object.entries(product.specs)
+  const hasPriceRange =
+    product.priceMin !== null &&
+    product.priceMax !== null &&
+    product.priceMax !== product.priceMin
+  const priceRange = formatMoneyRange(
+    product.priceMin,
+    product.priceMax,
+    product.currency,
+  )
 
   return (
     <article className="product-page">
@@ -113,9 +122,16 @@ function ProductPage() {
 
           <div className="product-price-panel">
             <div>
-              <span className="panel-label">Best listed price</span>
+              <span className="panel-label">Price range</span>
               <strong className="panel-price">
-                {formatMoney(product.bestPrice, product.currency)}
+                {product.priceMin === null ? (
+                  'No current offers'
+                ) : (
+                  <>
+                    {hasPriceRange ? null : 'from '}
+                    {priceRange}
+                  </>
+                )}
               </strong>
               <span className="muted">
                 across {product.sourceCount}{' '}
@@ -163,7 +179,7 @@ function ProductPage() {
             <h2 id="offers-title">Where to buy</h2>
           </div>
           <p className="section-note">
-            Lowest price first. Links open in a new tab.
+            Available offers first, then lowest price. Links open in a new tab.
           </p>
         </div>
 

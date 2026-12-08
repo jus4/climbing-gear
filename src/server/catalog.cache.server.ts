@@ -197,16 +197,19 @@ function sortProducts(
     case 'price-asc':
       sorted.sort(
         (left, right) =>
-          (left.bestPrice ?? Number.POSITIVE_INFINITY) -
-          (right.bestPrice ?? Number.POSITIVE_INFINITY),
+          (left.priceMin ?? Number.POSITIVE_INFINITY) -
+          (right.priceMin ?? Number.POSITIVE_INFINITY),
       )
       break
     case 'price-desc':
-      sorted.sort(
-        (left, right) =>
-          (right.bestPrice ?? Number.NEGATIVE_INFINITY) -
-          (left.bestPrice ?? Number.NEGATIVE_INFINITY),
-      )
+      sorted.sort((left, right) => {
+        const leftMax = left.priceMax ?? left.priceMin
+        const rightMax = right.priceMax ?? right.priceMin
+
+        if (leftMax === null) return rightMax === null ? 0 : 1
+        if (rightMax === null) return -1
+        return rightMax - leftMax
+      })
       break
     case 'name':
       sorted.sort((left, right) => left.name.localeCompare(right.name))
@@ -215,8 +218,8 @@ function sortProducts(
     default:
       sorted.sort(
         (left, right) =>
-          (left.bestPrice ?? Number.POSITIVE_INFINITY) -
-          (right.bestPrice ?? Number.POSITIVE_INFINITY),
+          (left.priceMin ?? Number.POSITIVE_INFINITY) -
+          (right.priceMin ?? Number.POSITIVE_INFINITY),
       )
       break
   }

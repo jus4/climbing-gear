@@ -1000,6 +1000,24 @@ h3 {
   color: var(--ink-soft);
 }
 
+.offer-sizes {
+  display: block;
+  max-width: 22rem;
+  margin-top: 0.35rem;
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.offer-sizes-label {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.62rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .offer-price {
   display: block;
   font-weight: 750;

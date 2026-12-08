@@ -88,10 +88,14 @@ Notes:
 - Product IDs are treated as opaque strings, so a future slug-based identifier
   works without frontend changes.
 - Prices arrive as decimal strings (`"94.98"`) and are converted to integer
-  cents for the UI.
+  cents for the UI. Product summaries expose `price_min`/`price_max`, and each
+  shop source exposes its own `price_min`/`price_max` pair.
 - `availability` values such as `in_stock` are normalized to `in-stock`,
   `low-stock`, `out-of-stock` or `unknown`.
-- Offers are deduplicated by URL and sorted by price.
+- Offers are deduplicated by URL, ordered with available offers first, then by
+  lowest price.
+- The UI shows a price range when a shop's variant prices differ; otherwise it
+  shows a single price.
 - Products without a known category are skipped with a warning.
 - Responses are validated with Zod before they reach the application.
 - Product detail (including its shop sources) is fetched lazily with a single

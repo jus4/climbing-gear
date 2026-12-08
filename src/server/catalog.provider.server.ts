@@ -15,7 +15,8 @@ export type ProviderProductSummary = {
   description: string
   specs: Record<string, string>
   imageUrl?: string
-  bestPrice: number | null
+  priceMin: number | null
+  priceMax: number | null
   currency: string
   sourceCount: number
   updatedAt: string
@@ -61,9 +62,13 @@ const sourceItemSchema = z.object({
     slug: z.string().trim().min(1).max(120),
   }),
   url: z.string().trim().min(1),
+  price_min: moneySchema,
+  price_max: moneySchema,
+  // Legacy field kept for a staggered API rollout.
   price: moneySchema,
   currency: z.string().nullish(),
   availability: z.string().nullish(),
+  sizes: z.array(z.string()).default([]),
   last_scraped_at: z.string().nullish(),
 })
 
@@ -74,6 +79,9 @@ const productListItemSchema = z.object({
   manufacturer: manufacturerSchema,
   category: categoryRefSchema,
   source_count: z.number().int().nonnegative().default(0),
+  price_min: moneySchema,
+  price_max: moneySchema,
+  // Legacy field kept for a staggered API rollout.
   lowest_price: moneySchema,
   currency: z.string().nullish(),
   last_scraped_at: z.string().nullish(),
@@ -122,6 +130,17 @@ function toCents(value: string | number | null | undefined): number | null {
   if (!Number.isFinite(amount)) return null
 
   return Math.round(amount * 100)
+}
+
+function firstPrice(
+  ...values: Array<string | number | null | undefined>
+): number | null {
+  for (const value of values) {
+    const cents = toCents(value)
+    if (cents !== null) return cents
+  }
+
+  return null
 }
 
 function toIsoDate(value: string | null | undefined, fallback: string): string {
@@ -182,22 +201,30 @@ function parsePayload<T>(schema: z.ZodType<T>, payload: unknown, label: string):
 function summarize(
   item: z.infer<typeof productListItemSchema>,
   fallbackUpdatedAt: string,
-  sizes: string[] = [],
 ): ProviderProductSummary {
+  const priceMin = firstPrice(item.price_min, item.lowest_price)
+
   return {
     id: String(item.id),
     name: item.title,
     brand: item.manufacturer?.name ?? 'Unknown',
     categorySlug: item.category?.slug ?? '',
     description: '',
-    specs:
-      sizes.length > 0 ? { 'Available sizes': sizes.join(', ') } : {},
+    specs: {},
     imageUrl: item.image_url || undefined,
-    bestPrice: toCents(item.lowest_price),
+    priceMin,
+    priceMax: firstPrice(item.price_max) ?? priceMin,
     currency: (item.currency ?? 'EUR').toUpperCase(),
     sourceCount: item.source_count,
     updatedAt: toIsoDate(item.last_scraped_at, fallbackUpdatedAt),
   }
+}
+
+const availabilityRank: Record<OfferAvailability, number> = {
+  'in-stock': 0,
+  'low-stock': 0,
+  unknown: 1,
+  'out-of-stock': 2,
 }
 
 function toOffers(
@@ -208,9 +235,9 @@ function toOffers(
   const seenUrls = new Set<string>()
 
   for (const item of items) {
-    const price = toCents(item.price)
+    const priceMin = firstPrice(item.price_min, item.price)
 
-    if (price === null) {
+    if (priceMin === null) {
       console.warn(
         `[catalog] skipping source "${item.source.slug}" without a price`,
       )
@@ -223,15 +250,41 @@ function toOffers(
     offers.push({
       sourceName: humanizeSlug(item.source.slug),
       url: item.url,
-      price,
+      priceMin,
+      priceMax: firstPrice(item.price_max) ?? priceMin,
       currency: (item.currency ?? 'EUR').toUpperCase(),
       availability: normalizeAvailability(item.availability ?? undefined),
+      sizes: item.sizes,
       lastCheckedAt: toIsoDate(item.last_scraped_at, now),
     })
   }
 
-  offers.sort((left, right) => left.price - right.price)
+  offers.sort((left, right) => {
+    const rank =
+      availabilityRank[left.availability] - availabilityRank[right.availability]
+    return rank === 0 ? left.priceMin - right.priceMin : rank
+  })
+
   return offers
+}
+
+function priceRangeFromOffers(
+  offers: Offer[],
+  fallbackMin: number | null,
+  fallbackMax: number | null,
+): Pick<ProviderProductSummary, 'priceMin' | 'priceMax'> {
+  const available = offers.filter(
+    (offer) => offer.availability !== 'out-of-stock',
+  )
+
+  if (available.length === 0) {
+    return { priceMin: fallbackMin, priceMax: fallbackMax }
+  }
+
+  return {
+    priceMin: Math.min(...available.map((offer) => offer.priceMin)),
+    priceMax: Math.max(...available.map((offer) => offer.priceMax)),
+  }
 }
 
 class ApiCatalogProvider implements CatalogProvider {
@@ -325,10 +378,13 @@ class ApiCatalogProvider implements CatalogProvider {
     )
 
     const now = new Date().toISOString()
+    const offers = toOffers(detail.sources, now)
+    const summary = summarize(detail, now)
 
     return {
-      ...summarize(detail, now, detail.sizes),
-      offers: toOffers(detail.sources, now),
+      ...summary,
+      ...priceRangeFromOffers(offers, summary.priceMin, summary.priceMax),
+      offers,
     }
   }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
-const baseUrl = (process.env.SMOKE_BASE_URL ?? 'http://127.0.0.1:3100').replace(
+const baseUrl = (process.env.SMOKE_BASE_URL ?? 'http://localhost:3100').replace(
   /\/$/,
   '',
 )
@@ -205,7 +205,7 @@ await check('product page includes deferred offer content', async () => {
 })
 
 await check('server-only catalog code is absent from client assets', async () => {
-  const publicDir = path.resolve('.output/public')
+  const publicDir = path.resolve('dist/client')
   const files = await readdir(publicDir, { recursive: true })
   const sentinel = 'SERVER_ONLY_CATALOG_SENTINEL_7f3c1a9e-do-not-ship-to-browser'
 

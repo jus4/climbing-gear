@@ -29,8 +29,8 @@ pnpm dev
 ```
 
 The shell provides Node.js 24.19, pnpm 11.27, git, curl and jq. Vite 8 and
-Nitro 3 use prebuilt native binaries; the existing nix-ld setup on this machine
-handles them.
+Wrangler's workerd runtime use prebuilt native binaries; the existing nix-ld
+setup on this machine handles them.
 
 The app talks to the notification-service API and obtains a short-lived JWT
 before every catalog request. Set `CATALOG_API_PASSWORD` to the backend
@@ -39,12 +39,12 @@ before every catalog request. Set `CATALOG_API_PASSWORD` to the backend
 ## Environment variables
 
 Copy `.env.example` to `.env` or export variables in the shell. `pnpm dev` and
-`pnpm start` both load `.env` automatically.
+`pnpm preview` load `.env` automatically for local workerd development.
+Production non-secrets live in `wrangler.jsonc`; production secrets are set
+with `pnpm exec wrangler secret put`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `3000` | HTTP port |
-| `NITRO_PRESET` | `node_server` | Nitro deployment preset |
 | `CATALOG_API_URL` | `http://localhost:8000/api/v1` | Catalog API base URL |
 | `CATALOG_API_PASSWORD` | — | App password used to obtain the JWT |
 | `CATALOG_REFRESH_TOKEN` | — | Bearer token for the refresh endpoint |
@@ -55,11 +55,13 @@ Copy `.env.example` to `.env` or export variables in the shell. `pnpm dev` and
 ## Scripts
 
 ```bash
-pnpm dev        # development server on http://localhost:3000
-pnpm typecheck  # tsc --noEmit
-pnpm build      # production build + typecheck
-pnpm start      # node .output/server/index.mjs
-pnpm smoke      # HTTP smoke test against a running server
+pnpm dev          # workerd development server on http://localhost:3000
+pnpm typecheck    # tsc --noEmit
+pnpm build        # production build + typecheck
+pnpm preview      # preview the built Worker locally in workerd
+pnpm run deploy   # build and deploy to Cloudflare Workers
+pnpm cf-typegen   # generate Cloudflare binding types
+pnpm smoke        # HTTP smoke test against a running server
 ```
 
 ## External catalog API
@@ -103,6 +105,12 @@ The catalog is cached in memory for 24 hours. Concurrent requests share one
 refresh, and a failed refresh falls back to the previous snapshot when one
 exists.
 
+On Cloudflare Workers this cache is per isolate, not global. Each isolate
+fetches the catalog lazily when its 24-hour snapshot expires; the refresh
+endpoint and `/admin` only warm the isolate that serves the request. That is
+acceptable for the current catalog size. A shared snapshot would need Workers
+KV.
+
 An external cron can force a refresh through:
 
 ```bash
@@ -123,7 +131,7 @@ API token. It is not linked in the public navigation and is marked
 
 - Set `CATALOG_ADMIN_PASSWORD` and `CATALOG_ADMIN_SECRET` to enable it.
 - The password is checked server-side with a constant-time comparison and a
-  small per-IP rate limit.
+  small per-IP rate limit (per isolate on Workers).
 - A signed, HttpOnly session cookie lasts eight hours.
 - The page shows the current snapshot counts and timestamps.
 - Refreshing updates the in-memory catalog snapshot used by all pages; it does
@@ -165,34 +173,78 @@ streaming.
 
 ## Deployment
 
-The default Nitro preset is `node_server`:
+The app runs on Cloudflare Workers through the official Cloudflare Vite plugin.
+`pnpm build` produces the Worker and the generated Wrangler deployment config.
+
+1. Log in to Cloudflare:
+
+   ```bash
+   pnpm exec wrangler login
+   ```
+
+2. Build once so Wrangler can find the generated deployment config, then set
+   the production secrets. Values are entered interactively:
+
+   ```bash
+   pnpm build
+
+   pnpm exec wrangler secret put CATALOG_API_PASSWORD
+   pnpm exec wrangler secret put CATALOG_REFRESH_TOKEN
+   # optional admin page
+   pnpm exec wrangler secret put CATALOG_ADMIN_PASSWORD
+   pnpm exec wrangler secret put CATALOG_ADMIN_SECRET
+   ```
+
+   `CATALOG_API_URL` and `CATALOG_CACHE_TTL_MS` are non-secret Worker variables
+   in `wrangler.jsonc`. Do not put secrets there.
+
+3. Validate the package, then deploy:
+
+   ```bash
+   pnpm exec wrangler deploy --dry-run
+   pnpm run deploy
+   ```
+
+   Use `pnpm run deploy`, not `pnpm deploy`; the latter is pnpm's built-in
+   deploy command. Let Wrangler use the generated
+   `.wrangler/deploy/config.json`; do not pass `--config wrangler.jsonc`.
+
+The first deploy creates a URL such as
+`https://climbing-products.<account>.workers.dev`.
+
+### Free-tier notes
+
+Workers Free includes 100,000 dynamic requests per day and 10 ms of CPU time per
+request. Static assets are free and unlimited. Server-side rendering is heavier
+than a typical API Worker, so watch `wrangler tail` and Workers Analytics for
+CPU errors (1102) after the first deploy. If the app consistently exceeds the
+CPU limit, cache rendered public pages or prerender them; the alternative is the
+Workers Paid plan.
 
 ```bash
-pnpm build
-pnpm start
+pnpm exec wrangler tail
 ```
 
-The standalone output lives in `.output/`. Nitro is pinned to
-`3.0.261103-rc` because that is the current release line used by this build;
-upgrade it deliberately and rerun the smoke test. To target another Nitro
-runtime, change only the preset:
-
-```bash
-NITRO_PRESET=bun pnpm build
-```
-
-The routes, loaders and server functions do not change. If the target does not
-support long-lived in-memory caching, add a shared cache or run a single
-instance until the cache is externalized.
+The catalog cache is per isolate. Each isolate fetches the catalog lazily after
+its 24-hour snapshot expires, and the refresh endpoint or `/admin` only warms
+the isolate that serves the request. For a globally shared snapshot, add
+Workers KV.
 
 ## Verification
 
-Start the production server, then run the smoke test:
+Preview the built Worker locally, then run the smoke test:
 
 ```bash
-CATALOG_REFRESH_TOKEN=dev-secret PORT=3100 pnpm start
+pnpm preview --port 3100
 # in another shell:
-CATALOG_REFRESH_TOKEN=dev-secret SMOKE_BASE_URL=http://127.0.0.1:3100 pnpm smoke
+CATALOG_REFRESH_TOKEN=dev-secret SMOKE_BASE_URL=http://localhost:3100 pnpm smoke
+```
+
+Against a deployed Worker:
+
+```bash
+CATALOG_REFRESH_TOKEN=dev-secret \
+  SMOKE_BASE_URL=https://climbing-products.<account>.workers.dev pnpm smoke
 ```
 
 The smoke test checks:

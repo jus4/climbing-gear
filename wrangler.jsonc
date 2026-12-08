@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "climbing-products",
+  // Set to the date the Worker was first configured. Bump deliberately.
+  "compatibility_date": "2026-12-08",
+  "main": "@tanstack/react-start/server-entry",
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    // Public catalog API base URL. Do not put secrets in this file.
+    "CATALOG_API_URL": "https://exact-roxana-jus4-474e830d.apps.mistral.run/api/v1",
+    "CATALOG_CACHE_TTL_MS": "86400000"
+  }
+}

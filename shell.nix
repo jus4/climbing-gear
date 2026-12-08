@@ -2,7 +2,7 @@
 
 pkgs.mkShell {
   packages = with pkgs; [
-    nodejs_24 # 24.19.0, required by Vite 8 and Nitro 3
+    nodejs_24 # 24.19.0, required by Vite 8, Wrangler and workerd
     pnpm # 11.27.0
     git
     curl

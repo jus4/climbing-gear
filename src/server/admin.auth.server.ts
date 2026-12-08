@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import {
   deleteCookie,
   getCookie,
+  getRequest,
   getRequestIP,
   getRequestProtocol,
   setCookie,
@@ -71,7 +72,13 @@ export function isAdminAuthenticated(): boolean {
 }
 
 function attemptKey(): string {
-  return getRequestIP() ?? 'unknown'
+  // Cloudflare Workers expose the client address as a header rather than on
+  // the Request object, which is what getRequestIP() reads.
+  return (
+    getRequest().headers.get('cf-connecting-ip') ??
+    getRequestIP() ??
+    'unknown'
+  )
 }
 
 function isRateLimited(key: string): boolean {

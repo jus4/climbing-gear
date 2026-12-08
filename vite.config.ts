@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
+import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
-import { nitro } from 'nitro/vite'
 import viteReact from '@vitejs/plugin-react'
 
 export default defineConfig({
@@ -11,10 +11,10 @@ export default defineConfig({
     tsconfigPaths: true,
   },
   plugins: [
+    // The Worker is the SSR environment. Cloudflare's Vite plugin also
+    // generates the client assets, Wrangler config, and local workerd preview.
+    cloudflare({ viteEnvironment: { name: 'ssr' } }),
     tanstackStart(),
-    // Nitro defaults to the Node server preset. Override with NITRO_PRESET
-    // to target another runtime without changing the application code.
-    nitro({ preset: process.env.NITRO_PRESET ?? 'node_server' }),
     // React's Vite plugin must come after Start's plugin.
     viteReact(),
   ],
